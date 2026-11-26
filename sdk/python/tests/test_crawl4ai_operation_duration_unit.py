@@ -8,17 +8,13 @@ of the nine corrected sites are still not pinned by either file:
 
 * ``crawl4ai/crawl4ai.py`` lines 120 (success) and 184 (error): the synchronous
   wrapper is never called, so re-applying ``* 1000`` there leaves the suite green.
-* ``crawl4ai/async_crawl4ai.py`` line 318 (``_finalize_metrics``): reached only after
-  the tracked async generator is fully consumed. The span is already ended at that
-  point, so the seconds attribute there is dropped (tracked separately as #1618);
-  the value that remains observable is openlit's internal streaming collection,
-  which is intentionally kept in **milliseconds**.
+* ``crawl4ai/async_crawl4ai.py`` ``_record``: reached only when the tracked async
+  generator is consumed.
 
 The first two tests call the real synchronous wrapper with a frozen clock and assert
 the recorded attribute is elapsed seconds on the normal and the error path. The last
-test consumes a real async generator and pins the streaming collection at
-``crawl4ai.crawl.stream.duration == 2500.0`` milliseconds, without asserting the
-(absent) span attribute.
+test consumes a real async generator and asserts the same on the stream's span, and
+that the shared metrics registry is left as it was.
 """
 
 import asyncio
@@ -44,7 +40,6 @@ openlit.init(
 
 DURATION = SemanticConvention.GEN_AI_CLIENT_OPERATION_DURATION
 ELAPSED_SECONDS = 2.5
-STREAM_DURATION_KEY = "crawl4ai.crawl.stream.duration"
 
 
 @pytest.fixture(autouse=True)
@@ -138,33 +133,17 @@ async def _consume(aiterable):
     return results
 
 
-def test_streaming_finalize_records_millisecond_collection_not_span_attribute():
-    """Site 9: only the internal collection is observable after the span ends.
-
-    ``_finalize_metrics`` runs from inside ``TrackedAsyncGenerator.__anext__`` when
-    the consumer exhausts the generator, by which time the enclosing span context has
-    already exited. We therefore assert:
-
-    * the seconds attribute is absent from the exported (ended) span, and
-    * the streaming aggregate ``crawl4ai.crawl.stream.duration`` is recorded in
-      milliseconds (2.5 s elapsed -> 2500.0).
-    """
-    tracer, _exporter = _tracer_and_exporter()
-    # The wrapper gates internal collection on a truthy ``metrics`` mapping
-    # (``if not disable_metrics and metrics:``). In production openlit passes its
-    # shared, already-populated metrics registry; seed an unrelated key so the gate
-    # is open and the streaming aggregate is actually recorded.
-    metrics: dict = {"crawl4ai.crawl.success": 0}
+def test_streaming_records_seconds_and_leaves_metrics_registry_alone():
+    tracer, exporter = _tracer_and_exporter()
+    # In production openlit passes its shared registry of OTel instruments.
+    metrics: dict = {"genai_requests": object()}
+    registry_before = dict(metrics)
 
     async def _chunks():
         yield {"chunk": 1}
         yield {"chunk": 2}
 
     async def _call(*_args, **_kwargs):
-        # An async coroutine that resolves to an async-iterator is the shape the
-        # wrapper's streaming branch awaits (it does `response = await wrapped(...)`
-        # then checks ``hasattr(response, "__aiter__")``), matching crawl4ai methods
-        # that hand back a stream object rather than native async-generator functions.
         return _chunks()
 
     wrapped = async_mod.async_general_wrap(
@@ -180,28 +159,12 @@ def test_streaming_finalize_records_millisecond_collection_not_span_attribute():
     )
 
     with patch.object(async_mod.time, "time", _Clock()):
-        tracked = wrapped(_call, None, (), {})
-        # wrapper returns a coroutine; awaiting it yields the tracked generator
-        generator = asyncio.run(tracked)
+        generator = asyncio.run(wrapped(_call, None, (), {}))
         chunks = asyncio.run(_consume(generator))
 
     assert chunks == [{"chunk": 1}, {"chunk": 2}]
-
-    assert STREAM_DURATION_KEY in metrics, (
-        "exhausting the tracked generator did not finalize streaming metrics"
-    )
-    samples = metrics[STREAM_DURATION_KEY]
-    assert samples, "the streaming duration collection is empty"
-    for sample in samples:
-        assert sample == pytest.approx(ELAPSED_SECONDS * 1000), (
-            f"internal {STREAM_DURATION_KEY} is milliseconds by design, got {sample!r}"
-        )
-
-    # The span is closed before _finalize_metrics runs, so its set_attribute there is
-    # dropped. This documents the #1618 lifecycle defect rather than asserting the
-    # (unreachable) attribute.
-    finished = [s for s in _exporter.get_finished_spans() if s.name.startswith("crawl")]
-    assert finished, "no crawl span was exported"
-    assert not any(
-        s.attributes and DURATION in s.attributes for s in finished
-    ), "streaming duration unexpectedly reached the ended span (#1618 unchanged)"
+    recorded = _recorded_durations(exporter)
+    assert recorded, "the stream's span carries no operation duration"
+    for value in recorded:
+        assert value == pytest.approx(ELAPSED_SECONDS)
+    assert metrics == registry_before

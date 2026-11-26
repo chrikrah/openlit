@@ -91,7 +91,6 @@ def async_general_wrap(
                     # Calculate duration
                     end_time = time.time()
                     duration = end_time - start_time
-                    duration_ms = duration * 1000
                     main_span.set_attribute(
                         SemanticConvention.GEN_AI_CLIENT_OPERATION_DURATION, duration
                     )
@@ -108,19 +107,12 @@ def async_general_wrap(
                             main_span, response, model_name, pricing_info
                         )
 
-                    # Record metrics if enabled
-                    if not disable_metrics and metrics:
-                        _record_operation_metrics(
-                            metrics, operation_name, duration_ms, True
-                        )
-
                     return response
 
                 except Exception as e:
                     # Calculate duration even for errors
                     end_time = time.time()
                     duration = end_time - start_time
-                    duration_ms = duration * 1000
                     main_span.set_attribute(
                         SemanticConvention.GEN_AI_CLIENT_OPERATION_DURATION, duration
                     )
@@ -132,12 +124,6 @@ def async_general_wrap(
                         operation_name,
                         e,
                     )
-
-                    # Record error metrics if enabled
-                    if not disable_metrics and metrics:
-                        _record_operation_metrics(
-                            metrics, operation_name, duration_ms, False
-                        )
 
                     # Re-raise the exception to maintain original behavior
                     raise
@@ -860,29 +846,3 @@ def _process_enhanced_response(
 
     except Exception as e:
         logger.debug("Error processing enhanced response: %s", e)
-
-
-def _record_operation_metrics(metrics, operation_name, duration_ms, is_success):
-    """Record operation metrics for performance tracking."""
-
-    try:
-        # Record duration metrics
-        duration_key = f"browser_use.{operation_name}.duration"
-        if duration_key not in metrics:
-            metrics[duration_key] = []
-        metrics[duration_key].append(duration_ms)
-
-        # Record success/error metrics
-        if is_success:
-            success_key = f"browser_use.{operation_name}.success"
-            if success_key not in metrics:
-                metrics[success_key] = 0
-            metrics[success_key] += 1
-        else:
-            error_key = f"browser_use.{operation_name}.error"
-            if error_key not in metrics:
-                metrics[error_key] = 0
-            metrics[error_key] += 1
-
-    except Exception as e:
-        logger.debug("Error recording operation metrics: %s", e)

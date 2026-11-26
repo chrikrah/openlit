@@ -118,7 +118,6 @@ def general_wrap(
                 # Calculate duration for business intelligence
                 end_time = time.time()
                 duration = end_time - start_time
-                duration_ms = duration * 1000
                 span.set_attribute("gen_ai.client.operation.duration", duration)
 
                 # Process response based on operation type
@@ -147,35 +146,6 @@ def general_wrap(
                         span, ctx, response, capture_message_content
                     )
 
-                # Record metrics if enabled
-                if not disable_metrics and metrics:
-                    try:
-                        # Record operation metrics
-                        metrics_key = f"crawl4ai.{operation_name}.duration"
-                        if metrics_key not in metrics:
-                            metrics[metrics_key] = []
-                        metrics[metrics_key].append(duration_ms)
-
-                        # Record success/failure metrics
-                        success_key = f"crawl4ai.{operation_name}.success"
-                        if success_key not in metrics:
-                            metrics[success_key] = 0
-
-                        # Determine success based on response
-                        is_success = True
-                        if hasattr(response, "success"):
-                            is_success = response.success
-                        elif isinstance(response, list):
-                            is_success = all(
-                                getattr(r, "success", True) for r in response
-                            )
-
-                        if is_success:
-                            metrics[success_key] += 1
-
-                    except Exception as metrics_error:
-                        logger.debug("Error recording metrics: %s", metrics_error)
-
                 return response
 
             except Exception as e:
@@ -187,16 +157,6 @@ def general_wrap(
                 # Handle and log the exception
                 handle_exception(span, e)
                 logger.error("Error in Crawl4AI operation: %s", e)
-
-                # Record error metrics if enabled
-                if not disable_metrics and metrics:
-                    try:
-                        error_key = f"crawl4ai.{operation_name}.error"
-                        if error_key not in metrics:
-                            metrics[error_key] = 0
-                        metrics[error_key] += 1
-                    except Exception as metrics_error:
-                        logger.debug("Error recording error metrics: %s", metrics_error)
 
                 # Re-raise the exception to maintain original behavior
                 raise

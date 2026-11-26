@@ -172,18 +172,6 @@ def async_general_wrap(
                     handle_exception(span, e)
                     logger.error("Error in async Crawl4AI operation: %s", e)
 
-                    # Record error metrics if enabled
-                    if not disable_metrics and metrics:
-                        try:
-                            error_key = f"crawl4ai.{operation_name}.error"
-                            if error_key not in metrics:
-                                metrics[error_key] = 0
-                            metrics[error_key] += 1
-                        except Exception as metrics_error:
-                            logger.debug(
-                                "Error recording error metrics: %s", metrics_error
-                            )
-
                     # Re-raise the exception to maintain original behavior.
                     # ``finally`` ends the span.
                     raise
@@ -214,7 +202,6 @@ async def _handle_regular_response(
     # Calculate duration for business intelligence
     end_time = time.time()
     duration = end_time - start_time
-    duration_ms = duration * 1000
     span.set_attribute("gen_ai.client.operation.duration", duration)
 
     # Process response based on operation type
@@ -240,33 +227,6 @@ async def _handle_regular_response(
 
         # Capture message content for crawl operations
         capture_message_content_if_enabled(span, ctx, response, capture_message_content)
-
-    # Record metrics if enabled
-    if not disable_metrics and metrics:
-        try:
-            # Record operation metrics
-            metrics_key = f"crawl4ai.{operation_name}.duration"
-            if metrics_key not in metrics:
-                metrics[metrics_key] = []
-            metrics[metrics_key].append(duration_ms)
-
-            # Record success/failure metrics
-            success_key = f"crawl4ai.{operation_name}.success"
-            if success_key not in metrics:
-                metrics[success_key] = 0
-
-            # Determine success based on response
-            is_success = True
-            if hasattr(response, "success"):
-                is_success = response.success
-            elif isinstance(response, list):
-                is_success = all(getattr(r, "success", True) for r in response)
-
-            if is_success:
-                metrics[success_key] += 1
-
-        except Exception as metrics_error:
-            logger.debug("Error recording metrics: %s", metrics_error)
 
     return response
 
@@ -411,7 +371,6 @@ async def _handle_async_generator(
             """Write duration and the pages consumed so far onto the open span."""
             end_time = time.time()
             duration = end_time - self.start_time
-            duration_ms = duration * 1000
             self.span.set_attribute("gen_ai.client.operation.duration", duration)
 
             # Process aggregated results
@@ -427,27 +386,6 @@ async def _handle_async_generator(
             capture_message_content_if_enabled(
                 self.span, self.ctx, self.results, self.capture_message_content
             )
-
-            # A failed stream is not a completed one.
-            if error is not None or self.disable_metrics or not self.metrics:
-                return
-
-            try:
-                metrics_key = f"crawl4ai.{self.operation_name}.stream.duration"
-                if metrics_key not in self.metrics:
-                    self.metrics[metrics_key] = []
-                self.metrics[metrics_key].append(duration_ms)
-
-                # Record stream completion
-                stream_key = f"crawl4ai.{self.operation_name}.stream.completed"
-                if stream_key not in self.metrics:
-                    self.metrics[stream_key] = 0
-                self.metrics[stream_key] += 1
-
-            except Exception as metrics_error:
-                logger.debug(
-                    "Error recording streaming metrics: %s", metrics_error
-                )
 
     # Return the tracked generator
     return TrackedAsyncGenerator(
