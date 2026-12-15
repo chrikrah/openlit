@@ -452,8 +452,9 @@ def process_chat_response(
     )
     scope._response_id = response_dict.get("id")
     scope._response_model = response_dict.get("model")
-    scope._input_tokens = response_dict.get("usage").get("prompt_tokens")
-    scope._output_tokens = response_dict.get("usage").get("completion_tokens")
+    usage = response_dict.get("usage") or {}
+    scope._input_tokens = usage.get("prompt_tokens", 0)
+    scope._output_tokens = usage.get("completion_tokens", 0)
     scope._timestamps = []
     scope._ttft, scope._tbt = scope._end_time - scope._start_time, 0
     scope._server_address, scope._server_port = server_address, server_port
